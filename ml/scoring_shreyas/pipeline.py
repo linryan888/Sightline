@@ -89,11 +89,20 @@ def make_windows(duration, size):
 
 
 def start_time_of(path):
-    """Clock time the video started, from a YYYYMMDD_HHMMSS file name (None if not named that way)."""
+    """Clock time the video started: from a YYYYMMDD_HHMMSS file name if it has one, otherwise from
+    the recording time stored inside the file (e.g. IMG_1478.mov from the Meta glasses / phone).
+    None if neither is there."""
     m = re.search(r"(\d{8})_(\d{6})", Path(path).stem)
-    if not m:
-        return None
-    return datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+    if m:
+        return datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+    info = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", str(path)],
+                          capture_output=True, text=True, errors="ignore").stderr
+    for key in ("com.apple.quicktime.creationdate", "creation_time"):
+        m = re.search(rf"{re.escape(key)}\s*:\s*(\S+)", info)
+        if m:
+            t = datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+            return t.astimezone().replace(tzinfo=None)   # local clock time, like the file names
+    return None
 
 
 def read_frames(path, fps, long_side):

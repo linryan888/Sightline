@@ -32,6 +32,8 @@ clip:
     - a blank wall
     - the ground while walking
     - a blurry dark photo
+    - a hand holding a phone
+    - looking at a phone screen
 
 people:
   model: yolo11n.pt          # smallest YOLO11; downloads automatically
@@ -57,6 +59,7 @@ selection:                   # only for the preview recap.mp4
   max_share_per_event: 0.34  # no event gets more than about a third of the recap
   min_gap_seconds: 10        # don't pick two windows back to back in the same video
   min_score: 0.35            # windows below this are only used to reach the 30 s minimum
+  min_window_seconds: 2.5    # skip tiny leftover windows at the end of a clip
 
 evaluation:
   moment_tolerance_seconds: 2.5   # a top-10 moment counts as found if within this of a selected window

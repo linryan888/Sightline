@@ -42,7 +42,8 @@ def select_windows(rows, cfg):
     while len(picked) < n:
         best, best_val = None, -np.inf
         for i, r in enumerate(rows):
-            if i in picked or per_event.get(r["event"], 0) >= cap:
+            # tiny leftover windows at the end of a clip (e.g. 180-180.3 s) have almost no frames
+            if r["end_seconds"] - r["start_seconds"] < sc.get("min_window_seconds", 0.0):
                 continue
             # weak windows are only allowed while we still need them to reach the 30 s minimum
             if score[i] < sc.get("min_score", 0.0) and len(picked) >= n_min:
