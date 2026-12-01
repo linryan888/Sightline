@@ -1,3 +1,4 @@
 # secrets and downloaded model weights stay out of git
 .env
 *.pt
+cache/

@@ -37,9 +37,11 @@ Each chunk prints how many windows it scored and how long download, scoring and 
 4. Run the SIG-64 signals (CLIP, YOLO11 people tracking, Silero speech, sharpness) on exactly
    those windows' `start_seconds`–`end_seconds`. The windows come from the database, so the
    worker follows Backend's window length (currently 2.5 s) automatically.
-5. Turn each signal into a percentile **within the chunk**, then take the weighted sum, giving a score from 0 to 1.
-   - Windows with `end_seconds <= start_seconds` get 0.
-   - If every signal is identical (e.g. a chunk with one window), every window gets 0.5.
+5. All windows of the same user and date are ranked together: each signal becomes a percentile
+   across the whole day, then the weighted sum gives a score from 0 to 1. Windows shorter than
+   `min_window_seconds` (the ~0.3 s left at the end of each clip) get 0. When a new chunk arrives,
+   the whole day is re-ranked; raw signals are cached in `cache/` so only the new chunk is re-run.
+   The day's chunks then go from `split` to `scored`.
 6. `update({"score": s}).eq("id", window_id)` for each window.
 7. Repeat until no unscored windows are left.
 
