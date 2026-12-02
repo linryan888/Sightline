@@ -47,4 +47,32 @@ Output is a single merged `.mp4` file containing the compiled highlight.
 * Encoding: standarized to  `libx264` with the `yuv420p` pixel format to ensure native Apple quicktime functionality and iOS playback compatibility. For windows, the `libx264` and `yuv420p` will also play fine with windows media player and modern web browsers.
 
 
+## Run the whole pipeline
 
+### Prerequisites
+- FFmpeg installed (`brew install ffmpeg` on macOS)
+- Python dependencies installed for `ml/scoring_worker` and `ml/recap` (`supabase`, `python-dotenv`, `pandas`, and the scoring worker's ML packages)
+- `.env` files at `ml/recap/.env` and `ml/scoring_worker/.env`, each containing `SUPABASE_URL` and `SUPABASE_KEY`
+
+
+- Video chunks uploaded via the backend (`POST /chunks/upload`) so `split` chunks exist in Supabase
+
+### Initiate both terminals side by side
+
+**terminal 1 — Scoring worker** (polls for unscored chunks and writes window scores to `windows`):
+```bash
+cd ml/scoring_worker
+python worker.py --loop
+```
+
+**terminal 2 — Recap worker** (polls every 60s for scored days without a recap, stitches `recap.mp4`, uploads it to the `recaps` bucket, and writes the row to the `recaps` table):
+```bash
+cd ml/recap
+python run_day.py --loop
+```
+
+If all existing days already have recaps, `run_day.py --loop` skips them and stays silent until new scored data arrives
+
+### Single run commands (for testing)
+- Score pending chunks once: `python worker.py --once` (from `ml/scoring_worker`)
+- Build a single day's recap: `python run_day.py <user_id> <YYYY-MM-DD>` (from `ml/recap`)
