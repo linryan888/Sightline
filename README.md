@@ -6,7 +6,7 @@ An app that captures your day, and at the end of the day, turns it into 60-secon
 
 ```
 Sightline/
-├── ios/        iOS app (capture, recap playback, calendar, settings)
+├── ios/        iOS app (capture, upload, recap + best moments playback, ratings)
 ├── backend/    API + processing for uploads, clip selection, recap generation
 ├── ml/         Scoring models + evaluation pipeline
 └── docs/       Architecture, API reference, roadmap
@@ -14,6 +14,15 @@ Sightline/
 
 Each subteam owns and documents its own folder — see the README inside
 `ios/`, `backend/`, and `ml/`.
+
+## iOS app
+
+The iPhone app captures footage (Meta glasses or the iPhone's Photos),
+uploads it, and plays each day back: the ML recap, a **Best moments** reel
+the phone builds from the day's top-rated moments, and every full video.
+Ratings are shown in plain words (Highlight / Good / Okay / Quiet). Setup,
+the Supabase rules it needs, and a tour of every screen are in
+[ios/README.md](ios/README.md).
 
 ## Running locally
 
