@@ -91,7 +91,9 @@ def build_inputs(sb, user_id, date, folder):
 
 
 
-def run_day(sb, user_id, date):
+# For iOS: show_link added for ml/run_pipeline.py
+def run_day(sb, user_id, date, show_link=True):
+    # show_link=False for ml/run_pipeline.py: GitHub Actions logs of this public repo are public.
 
     if not day_is_ready(sb, user_id, date):
         print(f"day is not ready for {user_id} on {date}")
@@ -110,7 +112,8 @@ def run_day(sb, user_id, date):
           
             sb.table("chunks").update({"status" : "recap_ready"}).eq("user_id", user_id).eq("date", date).in_("id", chunk_ids).execute()
 
-            print(signed_url(storage_path, sb=sb))
+            if show_link:
+                print(signed_url(storage_path, sb=sb))
             
             return storage_path
 
@@ -119,6 +122,35 @@ def run_day(sb, user_id, date):
             
     
     
+# For iOS: moved out of the --loop code so ml/run_pipeline.py can reuse it
+def due_days(client):
+    """(user_id, date) pairs whose recap is missing or older than their newest upload,
+    and whose footage is fully scored. Used by --loop and by ml/run_pipeline.py."""
+    #find days that will need a recap
+    chunks = client.table("chunks").select("user_id, date, created_at").execute().data
+    recaps = client.table("recaps").select("user_id, date, created_at").execute().data
+
+    empty = {}
+    for row in chunks:
+        key = (row["user_id"], row["date"])
+        ts = datetime.fromisoformat(row["created_at"])
+        if key not in empty or ts > empty[key]:
+            empty[key] = ts
+
+    created_dct = {}
+    for row in recaps:
+        key = (row["user_id"], row["date"])
+        created_dct[key] = datetime.fromisoformat(row["created_at"])
+
+    due = []
+    for i in empty.keys():
+        if i not in created_dct or empty[i] > created_dct[i]:
+            user_id, date = i
+            if day_is_ready(client, user_id, date):
+                due.append((user_id, date))
+    return due
+
+
 if __name__ == "__main__":
     
     ap = argparse.ArgumentParser(description = "Generate a daily recap")
@@ -135,31 +167,10 @@ if __name__ == "__main__":
         if args.user_id or args.date:
             ap.error("Do not pass user_id or date using --loop")
 
+        # For iOS: uses due_days() now
         while True:
-            #find days that will need a recap
-            chunks = client.table("chunks").select("user_id, date, created_at").execute().data
-            recaps = client.table("recaps").select("user_id, date, created_at").execute().data
-
-            empty = {}
-            for row in chunks:
-                key = (row["user_id"], row["date"])
-                ts = datetime.fromisoformat(row["created_at"])
-                if key not in empty or ts > empty[key]:
-                    empty[key] = ts
-            
-
-            created_dct = {}
-            for row in recaps:
-                key = (row["user_id"], row["date"])
-                created_dct[key] = datetime.fromisoformat(row["created_at"])
-
-            for i in empty.keys():
-                if i not in created_dct or empty[i] > created_dct[i]:
-                    user_id, date = i
-
-                    if day_is_ready(client, user_id, date):
-                        run_day(client, user_id, date)
-
+            for user_id, date in due_days(client):
+                run_day(client, user_id, date)
             time.sleep(60)
                 
     elif args.user_id and args.date:

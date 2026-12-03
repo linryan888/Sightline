@@ -14,6 +14,21 @@ empty = []
 #params are (video, start_seconds, end_seconds, score)
 # we use 5 second windows
 
+# For iOS: same size for every clip (fixes recaps showing only one video)
+# Recap frame size: portrait 3:4 like phone and glasses footage. Other shapes
+# get black bars instead of being stretched.
+OUT_W, OUT_H = 720, 960
+
+
+def has_audio(path):
+    """True if the video file has a sound track."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+         "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True)
+    return bool(result.stdout.strip())
+
+
 def stitch (scores_csv,video_dir ,out_path,target_seconds=60):
     """video processor to read scores.csv and create the cuts for the recap video, targeting 60 seconds."""
     selected_clips = []
@@ -54,14 +69,27 @@ def stitch (scores_csv,video_dir ,out_path,target_seconds=60):
             out_clip = os.path.join(temp_dir, f"clip_{i}.mp4")
             #implemented seeking to jump to video file's internal index and not process those before it.
 
+            # For iOS: normalize each clip before joining (fixes one-video recaps)
+            # Every clip gets the same size, frame rate and audio format, so the
+            # "-c copy" join below makes one consistent video. Uploads differ
+            # (e.g. 724x960 .mov vs. the app's converted .mp4), and a size change
+            # mid-file makes the iPhone player keep showing only the first video.
+            duration = float(clip['end_seconds']) - float(clip['start_seconds'])
             command = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-ss", str(clip['start_seconds']),
                 "-to", str(clip['end_seconds']), 
                 "-i", vid_path, 
+                # silent track for videos without sound, so every clip has audio
+                "-f", "lavfi", "-t", str(duration), "-i", "anullsrc=r=48000:cl=stereo",
+                "-map", "0:v:0",
+                "-map", "0:a:0" if has_audio(vid_path) else "1:a:0",
+                "-vf", (f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease,"
+                        f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30"),
                 "-c:v", "libx264",
                 "-pix_fmt", "yuv420p",
-                "-c:a", "aac", out_clip
+                "-c:a", "aac", "-ar", "48000", "-ac", "2",
+                "-shortest", out_clip
             ]
             print(" ".join(command))
             subprocess.run(command, check=True)
@@ -77,6 +105,8 @@ def stitch (scores_csv,video_dir ,out_path,target_seconds=60):
             "-safe", "0",
             "-i", concat_file,
             "-c", "copy",
+            # For iOS: lets the app start playing sooner
+            "-movflags", "+faststart",  # lets the app start playing before it's fully downloaded
             out_path
             
         ]

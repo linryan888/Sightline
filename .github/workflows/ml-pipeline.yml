@@ -1,0 +1,87 @@
+# For iOS: runs the ML in the cloud so recaps reach the app
+# Runs the ML side of SightLine on GitHub's servers: scores new footage
+# (ml/scoring_worker) and makes or re-makes recaps (ml/recap), via
+# ml/run_pipeline.py. Nobody has to keep worker.py / run_day.py running on a
+# laptop. Setup: ml/README.md, "Running the ML in the cloud".
+#
+# A small "check" job looks for work first; the heavy "run" job (PyTorch,
+# CLIP, YOLO) only starts when there's something to do.
+name: ML pipeline
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"      # every 15 min (GitHub can start it a few minutes late)
+  workflow_dispatch:            # "Run workflow" button in the Actions tab, and the
+                                # right-after-upload trigger (Supabase or backend, if set up)
+
+# One run at a time, so two runs never score or stitch the same day together.
+concurrency:
+  group: ml-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}   # secret / service_role key
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      work: ${{ steps.check.outputs.work }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install supabase python-dotenv pandas
+      - id: check
+        working-directory: ml
+        run: python run_pipeline.py --check
+
+  run:
+    needs: check
+    if: needs.check.outputs.work == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # For iOS: faster recaps. The installed ML tools (PyTorch, CLIP, YOLO...)
+      # are saved after the first run and restored in ~30 s instead of being
+      # reinstalled for 2-3 minutes. A new key (and fresh install) happens
+      # only when the requirements or the Python version change.
+      - name: Restore installed ML tools
+        id: venv
+        uses: actions/cache@v4
+        with:
+          path: ~/ml-venv
+          key: ml-venv-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('ml/scoring_worker/requirements.txt', 'ml/scoring_shreyas/requirements.txt') }}-v1
+      - name: Install ML tools (first run only; CPU-only PyTorch, much smaller)
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv ~/ml-venv
+          ~/ml-venv/bin/pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          ~/ml-venv/bin/pip install --quiet -r ml/scoring_worker/requirements.txt pandas
+      - name: Install ffmpeg and OpenCV's libGL (only if the runner doesn't have them)
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! ldconfig -p | grep -q libGL.so.1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libgl1
+          fi
+      - name: Reuse downloaded models (CLIP, YOLO) between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+            ml/scoring_worker/yolo11n.pt
+          key: ml-models-${{ hashFiles('ml/scoring_shreyas/config.yaml') }}
+      - name: Score footage and make recaps
+        working-directory: ml
+        run: ~/ml-venv/bin/python run_pipeline.py

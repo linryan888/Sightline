@@ -14,7 +14,7 @@ Needs ml/recap/.env (never commit it):
 import argparse
 import os
 import sys
-from datetime import date as Date
+from datetime import date as Date, datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -51,7 +51,12 @@ def save_recap(user_id, date, mp4_path, sb=None):
     found = (sb.table("recaps").select("id").eq("user_id", user_id).eq("date", day)
              .execute().data)
     if found:
-        sb.table("recaps").update({"storage_path": storage_path}).eq("id", found[0]["id"]).execute()
+        # For iOS: stops --loop re-making the same recap every minute
+        # Bump created_at too: run_day.py --loop compares it with the newest upload,
+        # and without this it would remake the same recap every minute.
+        sb.table("recaps").update({"storage_path": storage_path,
+                                   "created_at": datetime.now(timezone.utc).isoformat()}
+                                  ).eq("id", found[0]["id"]).execute()
     else:
         res = sb.table("recaps").insert({"user_id": user_id, "date": day,
                                          "storage_path": storage_path}).execute()
