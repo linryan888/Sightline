@@ -15,15 +15,6 @@ Sightline/
 Each subteam owns and documents its own folder — see the README inside
 `ios/`, `backend/`, and `ml/`.
 
-## iOS app
-
-The iPhone app captures footage (Meta glasses or the iPhone's Photos),
-uploads it, and plays each day back: the ML recap, a **Best moments** reel
-the phone builds from the day's top-rated moments, and every full video.
-Ratings are shown in plain words (Highlight / Good / Okay / Quiet). Setup,
-the Supabase rules it needs, and a tour of every screen are in
-[ios/README.md](ios/README.md).
-
 ## Running locally
 
 The backend runs in Docker with Python 3.11 and FFmpeg included. You do not
