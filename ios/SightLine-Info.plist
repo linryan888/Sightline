@@ -49,6 +49,10 @@
 	<string>Needed to connect to your Meta glasses.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lets your phone connect to your glasses over Wi-Fi.</string>
+	<!-- For iOS: lets Captures show the iPhone's recent photos and videos
+	     (PhoneLibrary.swift). -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Shows the photos and videos you take with your iPhone or glasses in Captures, so you can add them to your recap.</string>
 	<!-- Lets the share sheet's "Save Image" / "Save Video" add to Photos. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves photos and videos from your glasses to your library.</string>

@@ -48,14 +48,14 @@ enum APIError: LocalizedError {
     static func check(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw APIError.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw APIError.badStatus(code: http.statusCode, message: message(from: data))
+            throw APIError.badStatus(code: http.statusCode, message: message(from: data, status: http.statusCode))
         }
     }
 
     /// Pulls a readable message out of an error body.
     /// FastAPI sends {"detail": "..."} (or a list of problems for a 422).
     /// Supabase Auth sends "msg" or "error_description".
-    private static func message(from data: Data) -> String {
+    private static func message(from data: Data, status: Int) -> String {
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let detail = json["detail"] as? String { return detail }
             if let problems = json["detail"] as? [[String: Any]] {
@@ -66,6 +66,14 @@ enum APIError: LocalizedError {
             }
         }
         let text = String(decoding: data.prefix(300), as: UTF8.self)
+        // For iOS: readable message for HTML error pages (502s)
+        // An HTML page means our backend never answered: Render's proxy
+        // (Cloudflare) sent its own error page instead.
+        if text.drop(while: \.isWhitespace).hasPrefix("<") {
+            return (502...504).contains(status)
+                ? "The server crashed or restarted before it could answer."
+                : "The server sent back an error page instead of an answer."
+        }
         return text.isEmpty ? "No details from the server." : text
     }
 }

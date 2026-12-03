@@ -13,6 +13,9 @@ import MWDATCore
 struct SightLineApp: App {
     // Meta glasses: SDK setup + shared manager (see App/GlassesManager.swift)
     @State private var glasses: GlassesManager
+    // For iOS: sign-in state
+    // Who's signed in (see Networking/AuthSession.swift)
+    @State private var auth = AuthSession.shared
 
     init() {
         do {
@@ -38,7 +41,10 @@ struct SightLineApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            // For iOS: sign-in state
+            // Sign-in screen until someone is signed in, then ContentView.
+            AppRootView()
+                .environment(auth)
                 .environment(glasses)
                 // Meta AI app calls back here after pairing / permission prompts
                 .onOpenURL { url in

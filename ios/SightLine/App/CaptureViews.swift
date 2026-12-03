@@ -6,6 +6,7 @@
 //
 
 import AVKit
+import ImageIO
 import SwiftUI
 
 /// Row for the main list: thumbnail, type, and time.
@@ -52,18 +53,35 @@ struct CaptureRow: View {
         guard let url = item.mediaURL else { return }
         switch item.captureKind {
         case .photo:
-            thumbnail = await UIImage(contentsOfFile: url.path)?
-                .byPreparingThumbnail(ofSize: CGSize(width: 96, height: 96))
+            thumbnail = await Self.smallImage(at: url, maxPixels: 144)
         case .video:
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 96, height: 96)
+            generator.maximumSize = CGSize(width: 144, height: 144)
             if let result = try? await generator.image(at: .zero) {
                 thumbnail = UIImage(cgImage: result.image)
             }
         case nil:
             break
         }
+    }
+
+    // For iOS: smooth scrolling in Captures
+    /// Reads a small version of a photo straight from the file, off the main
+    /// thread, instead of opening the full-size photo to shrink it. 144 px
+    /// fills the 48-point square on a 3x screen.
+    nonisolated private static func smallImage(at url: URL, maxPixels: Int) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,  // keeps photos upright
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return UIImage(cgImage: image)
+        }.value
     }
 }
 
@@ -91,12 +109,11 @@ struct CaptureDetailView: View {
                 ShareLink(item: url) {
                     Label("Share or Save", systemImage: "square.and.arrow.up")
                 }
-                #if DEBUG
-                // Send a glasses recording to the backend (debug until login lands).
+                // For iOS: glasses videos can be uploaded in all builds now
+                // Send a glasses recording to the backend, for that day's recap.
                 if item.captureKind == .video {
-                    UploadButton(title: "Upload to backend", fileURL: url, date: item.timestamp)
+                    UploadButton(title: "Add to recap", fileURL: url, date: item.timestamp)
                 }
-                #endif
             } else {
                 Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
             }

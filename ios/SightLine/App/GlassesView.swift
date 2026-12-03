@@ -14,7 +14,6 @@ import SwiftUI
 struct GlassesView: View {
     @Environment(GlassesManager.self) private var glasses
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         NavigationStack {
@@ -40,13 +39,9 @@ struct GlassesView: View {
                     }
                 }
             }
-            // Save every capture into the app's list (the + screen).
-            .onChange(of: glasses.lastPhoto) { _, photo in
-                if let photo { CaptureStorage.savePhoto(photo, in: modelContext) }
-            }
-            .onChange(of: glasses.lastVideoURL) { _, url in
-                if let url { CaptureStorage.saveVideo(from: url, in: modelContext) }
-            }
+            // For iOS: captures are saved by ContentView now
+            // (so a recording that finishes after this screen closes, e.g.
+            // when the glasses disconnect, is still saved to Captures).
             // Attached here, not on the live preview: the preview redraws every
             // frame, which would rebuild the player and make it flash.
             .sheet(isPresented: Binding(

@@ -2,73 +2,34 @@
 //  DevAuth.swift
 //  SightLine
 //
-//  DEBUG ONLY. The chunk endpoints need a Supabase access token (SIG-58),
-//  but the app has no login screen yet (SIG-32). Until it does, the debug
-//  upload buttons sign in as the test user from Secrets.xcconfig.
+//  DEBUG ONLY. Real sign-in now lives in AuthSession + LoginView. This file
+//  keeps two debug conveniences:
 //
-//  This is Supabase's email/password sign-in, the same as:
-//
-//    curl -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
-//      -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" \
-//      -d '{"email": "...", "password": "..."}'
-//
-//  Delete this file once real sign-in lands, and pass the session's
-//  access token to UploadService instead.
+//  - DevAuth.testUser: if TEST_USER_EMAIL / TEST_USER_PASSWORD are set in
+//    Secrets.xcconfig, the sign-in screen shows a one-tap "Use test user"
+//    button. Both are optional now.
+//  - UploadService.debug(): the upload service the debug buttons use.
 //
 
 #if DEBUG
 import Foundation
 
 enum DevAuth {
-    /// Signs in as TEST_USER_EMAIL / TEST_USER_PASSWORD and returns the access token.
-    static func accessToken() async throws -> String {
-        var components = URLComponents(
-            url: try AppConfig.supabaseURL.appending(path: "auth/v1/token"),
-            resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "grant_type", value: "password")]
-
-        var request = URLRequest(url: components.url!)
-        request.httpMethod = "POST"
-        request.setValue(try AppConfig.supabaseAnonKey, forHTTPHeaderField: "apikey")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode([
-            "email": try AppConfig.string("TEST_USER_EMAIL"),
-            "password": try AppConfig.string("TEST_USER_PASSWORD"),
-        ])
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        do {
-            try APIError.check(response, data: data)
-        } catch {
-            throw DevAuthError.signInFailed(error.localizedDescription)
-        }
-        return try JSONDecoder().decode(TokenResponse.self, from: data).accessToken
-    }
-
-    private struct TokenResponse: Decodable {
-        let accessToken: String
-
-        enum CodingKeys: String, CodingKey {
-            case accessToken = "access_token"
-        }
-    }
-}
-
-enum DevAuthError: LocalizedError {
-    case signInFailed(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .signInFailed(let reason):
-            return "Test user sign-in failed. \(reason)"
-        }
+    // For iOS: test user is optional now (real sign-in is in AuthSession)
+    /// The test user from Secrets.xcconfig, or nil if either value is missing.
+    static var testUser: (email: String, password: String)? {
+        guard let email = try? AppConfig.string("TEST_USER_EMAIL"),
+              let password = try? AppConfig.string("TEST_USER_PASSWORD")
+        else { return nil }
+        return (email, password)
     }
 }
 
 extension UploadService {
-    /// Upload service for the debug buttons: our backend + the test user's token.
+    // For iOS: uses the signed-in user's token
+    /// Upload service for the debug buttons: our backend + the signed-in user's token.
     static func debug() throws -> UploadService {
-        UploadService(api: try APIClient.live(), accessToken: DevAuth.accessToken)
+        try live()
     }
 }
 #endif
