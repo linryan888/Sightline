@@ -1,3 +1,4 @@
+import io
 import os
 import shutil
 import tempfile
@@ -7,11 +8,13 @@ from supabase import create_client
 from fastapi import FastAPI, status, Depends, Query
 from auth import make_current_user_dependency
 from windows import get_duration, make_windows, save_windows
+# For iOS: starts the ML on GitHub Actions after uploads
+from ml_trigger import trigger_ml_pipeline
 from pydantic import BaseModel
 from datetime import date, datetime
 from uuid import UUID, uuid4
 from pathlib import Path
-from fastapi import UploadFile, File, Form, HTTPException
+from fastapi import UploadFile, File, Form, HTTPException, BackgroundTasks
 
 # 1. Initialize the FastAPI app
 app = FastAPI()
@@ -74,9 +77,36 @@ def split_chunk(chunk_id, video_file):
         if temp_path:
             Path(temp_path).unlink(missing_ok=True)
 
+# For iOS: faster uploads. The app gets its answer as soon as the video is
+# saved; splitting it into windows and starting the ML happen afterwards.
+def finish_chunk(chunk_id, video_bytes):
+    """Split a saved chunk into windows, then start the ML. Runs after the
+    response has been sent (FastAPI BackgroundTasks)."""
+    updated_chunk = split_chunk(chunk_id, io.BytesIO(video_bytes))
+    # Start scoring + the recap now instead of on the next scheduled run
+    # (optional; see ml_trigger.py). update_chunk returns a list of rows.
+    if updated_chunk and updated_chunk[0].get("status") == "split":
+        trigger_ml_pipeline()
+
+
+def finish_registered_chunk(chunk_id, storage_path):
+    """Like finish_chunk, for a video the app put in storage itself."""
+    try:
+        video_bytes = supabase.storage.from_("footage").download(storage_path)
+    except Exception as e:
+        print(f"Chunk Download Error ({chunk_id}): {type(e).__name__}: {e}")
+        try:
+            update_chunk(chunk_id, {"status": "split_failed"})
+        except Exception:
+            pass
+        return
+    finish_chunk(chunk_id, video_bytes)
+
+
 # Upload a video chunk, save its metadata to Supabase, and create its windows
 @app.post("/chunks/upload", status_code=201)
 def upload_chunk(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     user_id: str = Depends(get_current_user),
     date: date = Form(...)
@@ -88,10 +118,13 @@ def upload_chunk(
     storage_path = f"{user_id}/{date.isoformat()}/{filename}"
 
     # 3. Upload the video to Supabase Storage
+    # Read once: the bytes are also needed for splitting after the response
+    # (FastAPI closes the uploaded file before background tasks run).
+    video_bytes = file.file.read()
     try:
         supabase.storage.from_("footage").upload(
             path=storage_path,
-            file=file.file.read(),
+            file=video_bytes,
             file_options={
                 "content-type": file.content_type or "application/octet-stream"
             }
@@ -127,14 +160,86 @@ def upload_chunk(
             detail="Failed to save chunk metadata"
         )
 
-    # 5. Split the video into windows and record the outcome on the chunk
-    updated_chunk = split_chunk(result.data[0]["id"], file.file)
+    # 5. After answering: split the video into windows (the chunk becomes
+    #    `split` or `split_failed`), then start the ML. See finish_chunk.
+    background_tasks.add_task(finish_chunk, result.data[0]["id"], video_bytes)
 
-    # 6. Return the database record
+    # 6. Return the database record (status `uploaded` until the split is done)
     return {
         "message": "Video uploaded successfully",
-        "chunk": updated_chunk or result.data
+        "chunk": result.data
     }
+
+
+class RegisterChunk(BaseModel):
+    storage_path: str
+    date: date
+
+
+# For iOS: the app uploads the video straight to Supabase Storage (one trip
+# instead of phone -> backend -> storage), then calls this to record it.
+@app.post("/chunks/register", status_code=201)
+def register_chunk(
+    body: RegisterChunk,
+    background_tasks: BackgroundTasks,
+    user_id: str = Depends(get_current_user)
+):
+    # 1. The file must be in this user's folder for that day:
+    #    <user_id>/<YYYY-MM-DD>/<file name>, like /chunks/upload makes.
+    folder = f"{user_id}/{body.date.isoformat()}"
+    name = body.storage_path.removeprefix(folder + "/")
+    if (not body.storage_path.startswith(folder + "/")
+            or not name or "/" in name or name in (".", "..")):
+        raise HTTPException(
+            status_code=400,
+            detail="storage_path must be <your user id>/<date>/<file name>"
+        )
+
+    try:
+        # 2. Registering the same file twice returns the first record
+        #    (an app retry after a dropped connection).
+        existing = (
+            supabase.table("chunks")
+            .select("*")
+            .eq("user_id", str(user_id))
+            .eq("storage_path", body.storage_path)
+            .execute()
+        ).data
+        if existing:
+            return {"message": "Video already registered", "chunk": existing}
+
+        # 3. The file has to exist in storage.
+        found = supabase.storage.from_("footage").list(folder, {"search": name})
+        if not any(item.get("name") == name for item in found or []):
+            raise HTTPException(
+                status_code=404,
+                detail="No uploaded video at that storage_path"
+            )
+
+        # 4. Save the video's metadata
+        result = (
+            supabase.table("chunks")
+            .insert({
+                "user_id": str(user_id),
+                "date": body.date.isoformat(),
+                "storage_path": body.storage_path
+            })
+            .execute()
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Chunk Register Error: {type(e).__name__}: {e}")
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to save chunk metadata"
+        ) from e
+
+    # 5. After answering: download it, split it, start the ML.
+    background_tasks.add_task(
+        finish_registered_chunk, result.data[0]["id"], body.storage_path
+    )
+    return {"message": "Video registered", "chunk": result.data}
 
 # Retrieve all video chunks for a specific user and date
 @app.get("/chunks")

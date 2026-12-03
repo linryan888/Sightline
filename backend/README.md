@@ -105,7 +105,29 @@ curl -X POST "http://localhost:8000/chunks/upload" \
   -F "date=2026-11-07"
 ```
 
-Successful response: HTTP 201 Created.
+Successful response: HTTP 201 Created. The response comes back as soon as the file is saved and the chunk's row exists (`status` is `uploaded`). Splitting into windows and starting the ML happen right after the response, so the chunk becomes `split` (or `split_failed`) a few seconds later.
+
+### Register a video the app uploaded itself
+
+POST /chunks/register
+
+For videos the iOS app uploads straight to the `footage` bucket (see "Faster uploads" in `ios/README.md`). The backend checks the path, adds the chunk's row, and answers. Then it downloads the file, splits it, and starts the ML, like `/chunks/upload`.
+
+Required:
+
+- Authorization: Bearer token
+- JSON body: `storage_path` (must be `<your user id>/<date>/<file name>`) and `date` (YYYY-MM-DD)
+
+Example:
+
+```bash
+curl -X POST "http://localhost:8000/chunks/register" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"storage_path": "<user id>/2026-11-07/<32 hex>_test.mp4", "date": "2026-11-07"}'
+```
+
+Successful response: HTTP 201 Created. Registering the same path again returns the first record. Errors: 400 for a path outside your folder for that date, 404 if no file is at the path.
 
 ### Retrieve video chunks
 
@@ -191,8 +213,8 @@ Failure path:
 
 `uploaded` → `split_failed`
 
-The upload endpoint initially creates a chunk with status `uploaded`.
-The splitting process updates it to `split` or `split_failed`.
+The upload and register endpoints create a chunk with status `uploaded` and answer.
+The splitting process then runs in the background and updates it to `split` or `split_failed`.
 
 The scoring worker should set `scored` only after all windows have scores.
 The recap pipeline should set `recap_ready` once the recap is available.
@@ -220,3 +242,25 @@ Returns the number of the authenticated user's chunks in each status.
 
 The backend obtains the user ID from the authentication token rather
 than accepting it as a query parameter.
+
+<!-- For iOS: starting the ML after app uploads -->
+## Starting the ML right after an upload
+
+After a successful upload and split, the backend can ask GitHub Actions to run
+the ML pipeline at once (`.github/workflows/ml-pipeline.yml`), instead of
+waiting for its 15-minute schedule. See `ml_trigger.py`. It's optional: without
+the token below, nothing changes. Supabase can do the same without a backend
+redeploy; see `ml/README.md`, "Starting the ML right after an upload". Use one
+or the other, not both.
+
+1. On GitHub: **Settings (your profile) → Developer settings → Fine-grained
+   tokens → Generate new token**. Repository access: only `linryan888/Sightline`.
+   Permissions: **Actions: Read and write** (lets it start a workflow, not
+   change code). Nothing else. A fine-grained token can only be made by the
+   repo's owner (linryan888), since the repo belongs to their account.
+2. Add it to the backend's environment as `GITHUB_DISPATCH_TOKEN` (on Render:
+   the service's **Environment** tab; locally: the root `.env`).
+   `GITHUB_REPO` is optional and defaults to `linryan888/Sightline`.
+3. Redeploy. The request runs in the background and never slows or fails an
+   upload; problems only show in the server log.
+
